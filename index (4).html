@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School App</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #eef3f8; color: #1c2b3a; margin: 0; }
+  header { background: #1f4e79; color: white; padding: 20px; text-align: center; }
+  main { max-width: 640px; margin: 20px auto; padding: 0 16px; }
+  .card { background: white; border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+  .row { border-top: 1px solid #dde5ec; padding: 10px 0; }
+  input, button { width: 100%; box-sizing: border-box; padding: 12px; margin: 6px 0 12px; font-size: 16px; border-radius: 8px; border: 1px solid #b5c3d0; }
+  button { background: #1f4e79; color: white; border: 0; cursor: pointer; }
+  #message { color: #b00020; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<header><h1>School App</h1><div id="who"></div></header>
+<main>
+  <p id="message" role="alert"></p>
+  <form id="login" class="card">
+    <h2>Log in</h2>
+    <label>Email <input id="email" type="email" autocomplete="email" required></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <button>Log in</button>
+  </form>
+  <div id="home" hidden>
+    <section class="card"><h2>Announcements</h2><div id="news"></div></section>
+    <section class="card"><h2>Grades</h2><div id="grades"></div></section>
+    <section class="card"><h2>Attendance</h2><div id="attendance"></div></section>
+    <button id="logout">Log out</button>
+  </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  // Put your two Supabase values between the quote marks:
+  const PROJECT_URL = 'PASTE_PROJECT_URL_HERE';
+  const PUBLISHABLE_KEY = 'PASTE_PUBLISHABLE_KEY_HERE';
+
+  const $ = id => document.getElementById(id);
+  const say = text => { $('message').textContent = text; };
+
+  function show(id, result, toText) {
+    const lines = result.error ? ['Could not load: ' + result.error.message]
+      : result.data.length ? result.data.map(toText) : ['Nothing here yet.'];
+    $(id).replaceChildren(...lines.map(text => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = text;
+      return row;
+    }));
+  }
+
+  async function openHome(db, user) {
+    const { data: me, error } = await db.from('profiles')
+      .select('full_name, role').eq('id', user.id).maybeSingle();
+    if (error) return say(error.message);
+    if (!me) return say('This account has no school role yet. Ask staff for help.');
+    const [news, grades, attendance] = await Promise.all([
+      db.from('announcements').select('title, body').order('created_at', { ascending: false }),
+      db.from('grades').select('title, score, out_of, student:profiles(full_name), class:classes(name)'),
+      db.from('attendance').select('day, status, student:profiles(full_name)').order('day', { ascending: false })
+    ]);
+    $('who').textContent = me.full_name + ' (' + me.role + ')';
+    show('news', news, n => n.title + ': ' + n.body);
+    show('grades', grades, g => `${g.student?.full_name}, ${g.class?.name}, ${g.title}: ${g.score}/${g.out_of}`);
+    show('attendance', attendance, a => `${a.day}, ${a.student?.full_name}: ${a.status}`);
+    $('login').hidden = true;
+    $('home').hidden = false;
+  }
+
+  if (!PROJECT_URL.startsWith('https://')) {
+    say('Add your Project URL and Publishable key to the code first.');
+    $('login').onsubmit = event => event.preventDefault();
+  } else {
+    const db = supabase.createClient(PROJECT_URL, PUBLISHABLE_KEY);
+    $('login').onsubmit = async event => {
+      event.preventDefault();
+      say('');
+      const { data, error } = await db.auth.signInWithPassword({
+        email: $('email').value, password: $('password').value
+      });
+      if (error) return say(error.message);
+      await openHome(db, data.user);
+    };
+    $('logout').onclick = async () => { await db.auth.signOut(); location.reload(); };
+    db.auth.getSession().then(({ data }) => {
+      if (data.session) openHome(db, data.session.user);
+    });
+  }
+</script>
+</body>
+</html>
